@@ -106,6 +106,8 @@ button:focus-visible,input:focus-visible,a:focus-visible{outline:3px solid var(-
    Доступ к таблице: «Все, у кого есть ссылка» → «Читатель». */
 const SHEET_ID = '1RTPAj4OZzaFpmJoT4cHdXzagGWIoXmwyGL-baj1xe_U';
 const SHEET_NAME = 'Мероприятия';
+/* gid листа — число после #gid= в адресе таблицы. У первого листа обычно 0. */
+const SHEET_GID = '0';
 const TZ = 'Europe/Moscow';
 
 const DEMO = [
@@ -297,9 +299,16 @@ document.addEventListener('click',e=>{
   if(tg){ try{ tg.ready(); tg.expand(); tg.disableVerticalSwipes && tg.disableVerticalSwipes(); }catch(e){} }
   if(!SHEET_ID){ load(DEMO); $('st').textContent='Показаны примерные мероприятия. Подключите свою таблицу, чтобы видеть настоящие.'; }
   else try{
-    const url=`https://docs.google.com/spreadsheets/d/${SHEET_ID}/gviz/tq?tqx=out:csv&sheet=${encodeURIComponent(SHEET_NAME)}&_=${Date.now()}`;
-    const r=await fetch(url); if(!r.ok) throw 0;
-    load(parseCSV(await r.text()));
+    // 1) обычная выгрузка CSV — отдаёт таблицу ровно как она выглядит, без угадывания типов
+    // 2) запасной путь — gviz, с явным «заголовок только первая строка»
+    const urls=[
+      `https://docs.google.com/spreadsheets/d/${SHEET_ID}/export?format=csv${SHEET_GID!==''?'&gid='+SHEET_GID:''}`,
+      `https://docs.google.com/spreadsheets/d/${SHEET_ID}/gviz/tq?tqx=out:csv&headers=1&sheet=${encodeURIComponent(SHEET_NAME)}&_=${Date.now()}`
+    ];
+    let txt=null;
+    for(const u of urls){ try{ const r=await fetch(u,{cache:'no-store'}); if(r.ok){ const s=await r.text(); if(!/^\s*</.test(s)){ txt=s; break; } } }catch(e){} }
+    if(txt==null) throw 0;
+    load(parseCSV(txt));
     $('st').textContent='Обновлено в '+new Date().toLocaleTimeString('ru-RU',{hour:'2-digit',minute:'2-digit'});
   }catch(e){ $('st').textContent='Не удалось загрузить таблицу. Проверьте, что она открыта по ссылке.'; }
   chips(); render();
