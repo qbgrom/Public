@@ -1,0 +1,165 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Календарь мероприятий</title>
+<script src="https://telegram.org/js/telegram-web-app.js" async></script>
+<style>
+/* VOICE: дружелюбный, понятный, без лишнего
+   IDEA: настенный календарь волонтёрского штаба
+   PICTURE: сетка месяца с отметками, под ней карточки дня
+   COLOUR+TYPE: тёплый оранжевый акцент, системный шрифт (как в Telegram)
+   LAYOUT: одна колонка под телефон, до 640px */
+:root{color-scheme:light dark;--bg:light-dark(#fff,#16181c);--card:light-dark(#f6f3ef,#202329);--ink:light-dark(#1d1b18,#f1eee9);--mut:light-dark(#7b746b,#a09a92);--acc:#e8590c;--line:light-dark(#e7e1d9,#30343b)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--tg-theme-bg-color,var(--bg));color:var(--tg-theme-text-color,var(--ink));font:16px/1.45 -apple-system,system-ui,"Segoe UI",Roboto,sans-serif;overflow-x:clip}
+.wrap{max-width:640px;margin:0 auto;padding:16px 14px 40px}
+h1{font-size:24px;margin:4px 0 12px;line-height:1.1}
+.bar{display:flex;align-items:center;gap:8px;margin-bottom:10px}
+.bar h2{flex:1;font-size:19px;margin:0;text-transform:capitalize}
+button{font:inherit;color:inherit;border:0;background:none;cursor:pointer}
+.nav{width:44px;height:44px;border-radius:12px;background:var(--card);font-size:20px}
+.today{height:44px;padding:0 14px;border-radius:12px;background:var(--card);font-size:15px}
+button:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
+.grid{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:4px}
+.wd{text-align:center;font-size:13px;color:var(--mut);padding:4px 0}
+.d{aspect-ratio:1/1;max-height:62px;border-radius:12px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;font-size:16px;position:relative}
+.d.out{opacity:.3}
+.d.has{background:var(--card);font-weight:600}
+.d.now{box-shadow:inset 0 0 0 2px var(--acc)}
+.d.sel{background:var(--acc);color:#fff}
+.dots{display:flex;gap:3px;height:6px}
+.dots i{width:6px;height:6px;border-radius:50%;background:var(--acc)}
+.d.sel .dots i{background:#fff}
+.tabs{display:flex;gap:6px;margin:18px 0 10px}
+.tabs button{flex:1;height:42px;border-radius:12px;background:var(--card);font-size:15px}
+.tabs button[aria-pressed=true]{background:var(--acc);color:#fff}
+.day{font-size:18px;font-weight:700;margin:18px 0 8px}
+.ev{background:var(--card);border-radius:16px;padding:14px 14px 12px;margin-bottom:10px;border-left:5px solid var(--acc)}
+.t{font-size:20px;font-weight:700;white-space:nowrap}
+.n{font-size:17px;font-weight:600;margin:2px 0 6px}
+.per{display:inline-block;font-size:13px;color:var(--mut);margin-bottom:6px}
+.ad,.ds,.ct{font-size:15px;margin:4px 0}
+.ds{color:var(--mut)}
+.map{display:inline-block;margin-top:8px;padding:9px 14px;border-radius:10px;background:var(--acc);color:#fff;text-decoration:none;font-size:15px;font-weight:600}
+.empty{color:var(--mut);text-align:center;padding:26px 10px}
+.st{font-size:13px;color:var(--mut);margin-top:22px;text-align:center}
+@media(prefers-reduced-motion:no-preference){.ev{animation:in .25s ease}@keyframes in{from{opacity:0;transform:translateY(6px)}}}
+</style>
+</head>
+<body>
+<div class="wrap">
+<h1>Календарь мероприятий</h1>
+<div class="bar"><button class="nav" id="prev" aria-label="Предыдущий месяц">‹</button><h2 id="mon"></h2><button class="today" id="tod">Сегодня</button><button class="nav" id="next" aria-label="Следующий месяц">›</button></div>
+<div class="grid" id="grid"></div>
+<div class="tabs"><button id="tDay" aria-pressed="true">Выбранный день</button><button id="tWeek" aria-pressed="false">Ближайшие 7 дней</button></div>
+<div id="list"><p class="empty">Загрузка…</p></div>
+<p class="st" id="st"></p>
+</div>
+<script>
+{
+/* ====== НАСТРОЙКА: вставьте ID своей Google-таблицы ======
+   ID — это часть ссылки между /d/ и /edit:
+   https://docs.google.com/spreadsheets/d/ЭТО_И_ЕСТЬ_ID/edit
+   Таблица должна быть открыта: «Доступ» → «Все, у кого есть ссылка» → «Читатель». */
+const SHEET_ID = '1YHCPdX7rNrDDJe8JIVrCehjxTkRGbOlO5IsQOf4c52E';
+const SHEET_NAME = 'Мероприятия';
+
+const DEMO = [
+ ['Дата начала','Дата окончания','Время начала','Время окончания','Название','Адрес','Описание','Контакт'],
+ ['+0','','10:00','14:00','Сбор вещей для приюта','Москва, ул. Пушкина, 10, подъезд 2','Принимаем тёплые вещи и корм. Нужно 4 человека на сортировку.','Анна, @anna_vol'],
+ ['+0','+3','18:00','20:00','Упаковка новогодних подарков','Москва, Тверская ул., 7, офис 12','Каждый вечер до конца недели. Возьмите ножницы и скотч.','Игорь, +7 900 000-00-00'],
+ ['+1','','12:00','15:00','Раздача горячего питания','Москва, Курский вокзал, выход к пл. Курского вокзала','Нужны 6 человек, одежда тёплая.','Мария, @maria_help'],
+ ['+3','','11:00','13:00','Прогулка с собаками из приюта','Приют «Лапа», Раменское, ул. Чугунова, 15','Поводки выдаём на месте.','Олег, @oleg_dog'],
+ ['+6','','15:00','18:00','Новогодний праздник в детском центре','Москва, ул. Лесная, 3','Нужны аниматоры и помощь с чаем.','Анна, @anna_vol']
+];
+
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const z = n => String(n).padStart(2,'0');
+const key = d => d.getFullYear()+'-'+z(d.getMonth()+1)+'-'+z(d.getDate());
+const today = new Date(); today.setHours(0,0,0,0);
+let view = new Date(today.getFullYear(), today.getMonth(), 1), sel = new Date(today), mode = 'day', EV = [];
+
+function parseCSV(t){
+  const rows=[];let r=[],f='',q=false;
+  for(let i=0;i<t.length;i++){const c=t[i];
+    if(q){if(c=='"'&&t[i+1]=='"'){f+='"';i++}else if(c=='"')q=false;else f+=c}
+    else if(c=='"')q=true;else if(c==','){r.push(f);f=''}else if(c=='\n'){r.push(f);rows.push(r);r=[];f=''}else if(c!='\r')f+=c}
+  if(f||r.length){r.push(f);rows.push(r)}
+  return rows;
+}
+function parseDate(s){
+  s=String(s||'').trim(); if(!s) return null; let m;
+  if(/^[+-]\d+$/.test(s)){const d=new Date(today);d.setDate(d.getDate()+ +s);return d}
+  if(m=s.match(/^(\d{1,2})\.(\d{1,2})\.(\d{2,4})/)) return new Date(+(m[3].length==2?'20'+m[3]:m[3]),m[2]-1,+m[1]);
+  if(m=s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/)) return new Date(+m[1],m[2]-1,+m[3]);
+  if(m=s.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})/)) return new Date(+m[3],m[1]-1,+m[2]);
+  return null;
+}
+const tm = s => { const m=String(s||'').match(/(\d{1,2})[:.](\d{2})/); return m ? z(m[1])+':'+m[2] : ''; };
+function load(rows){
+  EV = rows.slice(1).map(r => {
+    const a=parseDate(r[0]); if(!a||!r[4]) return null;
+    let b=parseDate(r[1])||a; if(b<a) b=a;
+    return {a,b,t1:tm(r[2]),t2:tm(r[3]),name:r[4],addr:r[5],desc:r[6],cont:r[7]};
+  }).filter(Boolean);
+}
+const on = d => EV.filter(e => d>=e.a && d<=e.b).sort((x,y)=>x.t1.localeCompare(y.t1));
+
+function cal(){
+  $('mon').textContent = view.toLocaleDateString('ru-RU',{month:'long',year:'numeric'});
+  const first=(view.getDay()+6)%7, start=new Date(view); start.setDate(1-first);
+  let h=['Пн','Вт','Ср','Чт','Пт','Сб','Вс'].map(w=>`<div class="wd">${w}</div>`).join('');
+  for(let i=0;i<42;i++){
+    const d=new Date(start); d.setDate(start.getDate()+i);
+    const n=on(d).length, cls=['d', d.getMonth()!=view.getMonth()&&'out', n&&'has', +d==+today&&'now', mode=='day'&&+d==+sel&&'sel'].filter(Boolean).join(' ');
+    h+=`<button class="${cls}" data-k="${key(d)}" aria-label="${d.toLocaleDateString('ru-RU',{day:'numeric',month:'long'})}${n?', мероприятий: '+n:''}"><span>${d.getDate()}</span><span class="dots">${'<i></i>'.repeat(Math.min(n,3))}</span></button>`;
+  }
+  $('grid').innerHTML=h;
+}
+function card(e,d){
+  const multi = +e.a!=+e.b;
+  const per = multi ? `<span class="per">Идёт ${e.a.toLocaleDateString('ru-RU',{day:'numeric',month:'long'})} – ${e.b.toLocaleDateString('ru-RU',{day:'numeric',month:'long'})}</span>` : '';
+  const time = e.t1 ? e.t1+(e.t2?' – '+e.t2:'') : 'Весь день';
+  const map = e.addr ? `<a class="map" href="https://yandex.ru/maps/?text=${encodeURIComponent(e.addr)}" target="_blank" rel="noopener">Открыть на карте</a>` : '';
+  return `<article class="ev"><div class="t">${esc(time)}</div><div class="n">${esc(e.name)}</div>${per}
+  ${e.addr?`<p class="ad">📍 ${esc(e.addr)}</p>`:''}${e.desc?`<p class="ds">${esc(e.desc)}</p>`:''}${e.cont?`<p class="ct">👤 ${esc(e.cont)}</p>`:''}${map}</article>`;
+}
+const dayTitle = d => d.toLocaleDateString('ru-RU',{weekday:'long',day:'numeric',month:'long'});
+function list(){
+  let h='';
+  if(mode=='day'){
+    const L=on(sel); h=`<div class="day">${esc(dayTitle(sel))}</div>`+(L.length?L.map(e=>card(e,sel)).join(''):'<p class="empty">В этот день мероприятий нет</p>');
+  } else {
+    for(let i=0;i<7;i++){const d=new Date(today);d.setDate(d.getDate()+i);const L=on(d);if(L.length)h+=`<div class="day">${esc((i==0?'Сегодня, ':i==1?'Завтра, ':'')+dayTitle(d))}</div>`+L.map(e=>card(e,d)).join('')}
+    if(!h) h='<p class="empty">На ближайшую неделю мероприятий нет</p>';
+  }
+  $('list').innerHTML=h;
+}
+function render(){cal();list();$('tDay').setAttribute('aria-pressed',mode=='day');$('tWeek').setAttribute('aria-pressed',mode=='week')}
+
+$('grid').addEventListener('click',e=>{const b=e.target.closest('[data-k]');if(!b)return;const [y,m,d]=b.dataset.k.split('-');sel=new Date(+y,m-1,+d);mode='day';if(sel.getMonth()!=view.getMonth())view=new Date(sel.getFullYear(),sel.getMonth(),1);render();$('list').scrollIntoView({behavior:'smooth',block:'start'})});
+$('prev').onclick=()=>{view.setMonth(view.getMonth()-1);render()};
+$('next').onclick=()=>{view.setMonth(view.getMonth()+1);render()};
+$('tod').onclick=()=>{view=new Date(today.getFullYear(),today.getMonth(),1);sel=new Date(today);mode='day';render()};
+$('tDay').onclick=()=>{mode='day';render()};
+$('tWeek').onclick=()=>{mode='week';render()};
+
+(async()=>{
+  try{ const tg=window.Telegram&&Telegram.WebApp; if(tg){tg.ready();tg.expand()} }catch(e){}
+  if(!SHEET_ID){ load(DEMO); $('st').textContent='Показаны примерные мероприятия. Подключите свою таблицу, чтобы видеть настоящие.'; render(); return; }
+  try{
+    const url=`https://docs.google.com/spreadsheets/d/${SHEET_ID}/gviz/tq?tqx=out:csv&sheet=${encodeURIComponent(SHEET_NAME)}&_=${Date.now()}`;
+    const r=await fetch(url); if(!r.ok) throw 0;
+    load(parseCSV(await r.text()));
+    $('st').textContent='Обновлено: '+new Date().toLocaleTimeString('ru-RU',{hour:'2-digit',minute:'2-digit'});
+  }catch(e){ $('st').textContent='Не удалось загрузить таблицу. Проверьте, что она открыта по ссылке.'; }
+  render();
+})();
+}
+</script>
+</body>
+</html>
